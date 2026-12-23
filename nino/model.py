@@ -4,10 +4,33 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
-from .config import DEFAULT_MODEL_DIR
 from .errors import ModelNotFoundError
+
+def _default_model_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    env_dir = os.environ.get("NINO_MODEL_DIR", "").strip()
+    if env_dir:
+        dirs.append(Path(env_dir).expanduser())
+    dirs.extend([
+        Path.home() / ".local/share/nino/models",
+        Path.home() / ".lmstudio/models/lmstudio-community/Qwen3.5-2B-GGUF",
+        Path(__file__).resolve().parent.parent / "models",
+    ])
+    # de-dupe while preserving order
+    seen = set()
+    out = []
+    for d in dirs:
+        p = str(d)
+        if p not in seen:
+            seen.add(p)
+            out.append(d)
+    return out
+
+# Backward-compat name (primary default location)
+DEFAULT_MODEL_DIR = _default_model_dirs()[0]
 
 # GGUF file type enum for common quantizations.
 GGUF_FILE_TYPES = {
@@ -196,62 +219,98 @@ def _candidate_score(path: Path) -> tuple[int, int, int]:
 def discover_model(
     configured: str | Path | None = None,
     *,
-    default_dir: str | Path = DEFAULT_MODEL_DIR,
+    default_dir: str | Path | None = None,
     with_metadata: bool = False,
 ) -> ModelInfo:
     """Find the best text GGUF model.
 
     `configured` may be a .gguf file or a directory. If it points to a missing
-    path it is treated as a hard error; the built-in default directory may be
-    missing and produces a helpful message naming what was expected.
+    path it is treated as a hard error. When not configured, Nino checks common
+    local model locations (including an existing LM Studio model cache) but
+    does not depend on LM Studio itself.
     """
     explicit = configured is not None and str(configured).strip() != ""
-    target = Path(configured).expanduser() if explicit else Path(default_dir).expanduser()
     ignored: list[Path] = []
 
-    if not target.exists():
-        if explicit:
+    if explicit:
+        target = Path(configured).expanduser()
+        if not target.exists():
             raise ModelNotFoundError(
                 f"Model path does not exist: {target}\n"
                 "Pass a .gguf file or directory via --model or NINO_MODEL."
             )
-        raise ModelNotFoundError(
-            f"No local model found at {target}\n"
-            "Expected the Qwen 3.5 2B GGUF from LM Studio, or pass --model PATH / set NINO_MODEL."
-        )
-
-    if target.is_file():
-        if target.suffix.lower() != ".gguf":
-            raise ModelNotFoundError(f"Not a GGUF model file: {target}")
-        if is_mmproj(target):
-            raise ModelNotFoundError(
-                f"{target.name} is a multimodal projector (mmproj), not a text model.\n"
-                "Pass the Qwen3.5-2B-Q4_K_M.gguf file (or its directory) instead."
-            )
-        selected = target
-        search_dir = target.parent
-    elif target.is_dir():
-        search_dir = target
-        candidates: list[Path] = []
-        for path in sorted(target.iterdir()):
-            if not path.is_file() or path.suffix.lower() != ".gguf":
-                continue
-            # Ignore split shards other than the first and partial downloads.
-            if path.name.lower().endswith(".part"):
-                continue
-            if is_mmproj(path):
-                ignored.append(path)
-                continue
-            candidates.append(path)
-        if not candidates:
-            raise ModelNotFoundError(
-                f"No text GGUF model found in {target}\n"
-                "Expected a file such as Qwen3.5-2B-Q4_K_M.gguf."
-            )
-        candidates.sort(key=_candidate_score)
-        selected = candidates[0]
+        candidates = [target]
     else:
-        raise ModelNotFoundError(f"Model path is not a file or directory: {target}")
+        if default_dir is not None:
+            candidates = [Path(default_dir).expanduser()]
+        else:
+            candidates = _default_model_dirs()
+        # Pick the first existing candidate dir/file that contains/Is a usable model.
+        target = None
+        for cand in candidates:
+            if cand.exists():
+                target = cand
+                break
+        if target is None:
+            checked = "\n".join(f"  - {p}" for p in candidates)
+            raise ModelNotFoundError(
+                "No local GGUF model found. Checked:\n"
+                f"{checked}\n"
+                "Pass --model PATH (or set NINO_MODEL)."
+            )
+
+    # When scanning default locations, prefer the first location that actually has a text model.
+    targets_to_try = [target] if explicit else [p for p in ([_f for _f in [target]] + [c for c in candidates if c.exists() and c != target])]
+    # but easier: if explicit use [target]; else try all existing candidates in order
+    if not explicit:
+        targets_to_try = [p for p in candidates if p.exists()]
+
+    last_err: ModelNotFoundError | None = None
+    selected: Path | None = None
+    search_dir: Path | None = None
+    for t in targets_to_try:
+        try:
+            if t.is_file():
+                if t.suffix.lower() != ".gguf":
+                    raise ModelNotFoundError(f"Not a GGUF model file: {t}")
+                if is_mmproj(t):
+                    raise ModelNotFoundError(
+                        f"{t.name} is a multimodal projector (mmproj), not a text model.\n"
+                        "Pass the Qwen3.5-2B-Q4_K_M.gguf file (or its directory) instead."
+                    )
+                selected = t
+                search_dir = t.parent
+                break
+            if t.is_dir():
+                search_dir = t
+                found: list[Path] = []
+                for path in sorted(t.iterdir()):
+                    if not path.is_file() or path.suffix.lower() != ".gguf":
+                        continue
+                    if path.name.lower().endswith(".part"):
+                        continue
+                    if is_mmproj(path):
+                        ignored.append(path)
+                        continue
+                    found.append(path)
+                if not found:
+                    raise ModelNotFoundError(
+                        f"No text GGUF model found in {t}\n"
+                        "Expected a file such as Qwen3.5-2B-Q4_K_M.gguf."
+                    )
+                found.sort(key=_candidate_score)
+                selected = found[0]
+                break
+            raise ModelNotFoundError(f"Model path is not a file or directory: {t}")
+        except ModelNotFoundError as e:
+            last_err = e
+            selected = None
+            continue
+    if selected is None:
+        if last_err:
+            raise last_err
+        checked = "\n".join(f"  - {p}" for p in candidates)
+        raise ModelNotFoundError("No local GGUF model found. Checked:\n" + checked)
 
     try:
         size = selected.stat().st_size

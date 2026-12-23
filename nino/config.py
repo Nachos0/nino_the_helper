@@ -8,13 +8,12 @@ from pathlib import Path
 
 from .hardware import default_threads
 
-DEFAULT_MODEL_DIR = (
-    Path.home() / ".lmstudio/models/lmstudio-community/Qwen3.5-2B-GGUF"
-)
-DEFAULT_CTX_SIZE = 4096
-DEFAULT_MAX_TOKENS = 260
-DEFAULT_TEMPERATURE = 0.15
-DEFAULT_TIMEOUT = 240.0
+DEFAULT_MODEL_DIR = Path(os.environ.get("NINO_MODEL_DIR", str(Path.home() / ".local/share/nino/models")))
+DEFAULT_CTX_SIZE = 2048
+DEFAULT_MAX_TOKENS = 180
+DEFAULT_TEMPERATURE = 0.1
+DEFAULT_TIMEOUT = 180.0
+DEFAULT_TTL = 300
 
 
 def _env_int(name: str, default: int) -> int:
@@ -53,6 +52,7 @@ class Settings:
     max_tokens: int = DEFAULT_MAX_TOKENS
     temperature: float = DEFAULT_TEMPERATURE
     timeout: float = DEFAULT_TIMEOUT
+    ttl: int = DEFAULT_TTL
     json_output: bool = False
     debug: bool = False
     no_color: bool = False
@@ -67,26 +67,24 @@ class Settings:
         json_output: bool = False,
         debug: bool | None = None,
         no_color: bool = False,
+        endpoint: str | None = None,
+        ttl: int | None = None,
     ) -> "Settings":
-        endpoint = os.environ.get("NINO_ENDPOINT", "").strip() or None
-        if endpoint:
-            endpoint = endpoint.rstrip("/")
-        chosen_threads = (
-            threads
-            if threads is not None
-            else _env_int("NINO_THREADS", 0)
-        )
+        resolved_endpoint = (endpoint or os.environ.get("NINO_ENDPOINT", "")).strip() or None
+        if resolved_endpoint:
+            resolved_endpoint = resolved_endpoint.rstrip("/")
+        chosen_threads = threads if threads is not None else _env_int("NINO_THREADS", 0)
+        resolved_ttl = ttl if ttl is not None else _env_int("NINO_TTL", DEFAULT_TTL)
         return cls(
             model=model or os.environ.get("NINO_MODEL", "").strip() or None,
-            server=server
-            or os.environ.get("NINO_LLAMA_SERVER", "").strip()
-            or None,
-            endpoint=endpoint,
+            server=server or os.environ.get("NINO_LLAMA_SERVER", "").strip() or None,
+            endpoint=resolved_endpoint,
             threads=max(0, chosen_threads),
             ctx_size=_env_int("NINO_CTX", DEFAULT_CTX_SIZE),
             max_tokens=_env_int("NINO_MAX_TOKENS", DEFAULT_MAX_TOKENS),
             temperature=_env_float("NINO_TEMPERATURE", DEFAULT_TEMPERATURE),
             timeout=_env_float("NINO_TIMEOUT", DEFAULT_TIMEOUT),
+            ttl=max(30, resolved_ttl),
             json_output=json_output,
             debug=_env_flag("NINO_DEBUG") if debug is None else debug,
             no_color=no_color,
