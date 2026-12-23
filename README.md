@@ -50,7 +50,7 @@ From this project directory:
 ```bash
 python3 bin/nino doctor
 python3 bin/nino doctor --test
-python3 bin/nino ask "how do I list open ports?"
+python3 bin/nino ask how do I list open ports?
 ```
 
 Install as a local command (editable venv + symlink, recommended because the runtime is bundled in this repo):
@@ -72,7 +72,7 @@ Then:
 ```bash
 nino status
 nino wake      # optional: preload for faster answers (TTL 300s)
-nino ask "why is pacman -Sy dangerous?"
+nino ask why is pacman -Sy dangerous?
 ```
 
 ## CLI options

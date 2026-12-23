@@ -34,7 +34,7 @@ from .ui import (
 )
 
 EXAMPLES = """examples:
-  nino ask "why is pacman -Sy dangerous?"
+  nino ask why is pacman -Sy dangerous?
   nino explain "ss -tulpn | grep 8080"
   cat build.log | nino fix --command "make"
   nino run "sudo pacman -Syu"
@@ -119,7 +119,7 @@ def _resolve_input(parts: Sequence[str], mode: str, stdin: TextIO) -> str:
         text = ""
     if not text:
         examples = {
-            "ask": 'Ask a question, for example: nino ask "how do I list open ports?"',
+            "ask": "Ask a question, for example: nino ask how do I list open ports?",
             "explain": 'Give a command to explain, for example: nino explain "tar -xzf file.tar.gz"',
             "fix": 'Give error text, for example: cmd | nino fix --command "make"',
         }

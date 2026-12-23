@@ -61,7 +61,7 @@ def _tty_available() -> bool:
 def interactive_output(stream: TextIO = sys.stdout) -> bool:
     """True when we can show an answer and ask on a real terminal.
 
-    Piped stdout means non-interactive (e.g. `nino ask ... | cat`), while
+    Piped stdout means non-interactive (e.g. piped output), while
     piped stdin with a terminal stdout is still interactive (`cmd | nino fix`).
     """
     return _isatty(stream) and _tty_available()
@@ -109,7 +109,13 @@ def risk_style(risk: Risk) -> str:
 
 
 def format_run_hint(command: str) -> str:
-    return f"Run it with: nino run {shlex.quote(command)}"
+    # Avoid unnecessary quotes for simple commands.
+    try:
+        needs_quote = shlex.split(command) != command.split() or any(ch in command for ch in "\n\t\"'")
+    except Exception:
+        needs_quote = True
+    cmd = shlex.quote(command) if needs_quote else command
+    return f"Run it with: nino run {cmd}"
 
 
 class Status:
